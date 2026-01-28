@@ -2,9 +2,12 @@ blueprint:
   name: 多切開關控制實體
   description: >
     多個開關可以同時控制多個支援 toggle 的實體，
-    支援時間／星期限制、Global Condition 以及可選通知
+    支援時間／星期限制、Global Condition
   domain: automation
   author: WOOW TECH CO., LTD. - Matt
+  source_url: https://github.com/WOOWTECH/HA_blueprint_switch_trigger_lights
+  homeassistant:
+    min_version: "2024.6.0"
 
   input:
     # ─── 觸發開關 ─────────────────────────
@@ -93,38 +96,10 @@ blueprint:
           selector:
             condition: {}
 
-    # ─── 通知設定 (選填) ──────────────────
-    notify_settings:
-      name: 通知設定 (選填)
-      icon: mdi:cellphone-message
-      collapsed: true
-      input:
-        send_notify:
-          name: 是否傳送通知
-          default: n
-          selector:
-            select:
-              options:
-                - { label: 是, value: y }
-                - { label: 否, value: n }
-        notify_title:
-          name: 通知標題 (留空自動產生)
-          default: ""
-          selector:
-            text: {}
-        notify_message:
-          name: 通知內容 (留空自動產生，可寫 Jinja)
-          default: ""
-          selector:
-            text: {}
-
 # ─── 變數 ────────────────────────────────
 variables:
-  _triggers:    !input switch_entities
-  _targets:     !input target_entities
-  _send_notify: !input send_notify
-  _title_in:    !input notify_title
-  _msg_in:      !input notify_message
+  _triggers: !input switch_entities
+  _targets:  !input target_entities
 
 # ─── 觸發 ────────────────────────────────
 trigger:
@@ -143,43 +118,14 @@ condition:
 
 # ─── 動作 ────────────────────────────────
 action:
-  # 1. 先取得觸發開關與執行時間
+  # 1. 取得觸發開關資訊
   - variables:
       _trigger:      "{{ trigger.entity_id }}"
       _trigger_name: "{{ state_attr(_trigger,'friendly_name') or _trigger }}"
-      _when:         "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
 
   # 2. 切換所有目標實體
   - service: homeassistant.toggle
     target:
       entity_id: !input target_entities
-
-  # 3. 可選通知
-  - if: "{{ _send_notify == 'y' }}"
-    then:
-      - variables:
-          _title: >
-            {{ _title_in 
-               | default('開關控制通知 – ' ~ _trigger_name, true) }}
-          _message: >
-            {% if _msg_in %}
-              {{ _msg_in }}
-            {% else %}
-              開關「{{ _trigger_name }}」於 {{ _when }}
-              控制了：
-              {%- for ent in _targets %}
-                「{{ state_attr(ent,'friendly_name') or ent }}」{%- if not loop.last %}、{% endif %}
-              {%- endfor %}
-            {% endif %}
-
-      - service: persistent_notification.create
-        data:
-          title: "{{ _title }}"
-          message: "{{ _message }}"
-
-      - service: notify.notify
-        data:
-          title: "{{ _title }}"
-          message: "{{ _message }}"
 
 mode: single
