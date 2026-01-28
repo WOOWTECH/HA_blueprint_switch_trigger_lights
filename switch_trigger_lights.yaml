@@ -1,0 +1,185 @@
+blueprint:
+  name: 多切開關控制實體
+  description: >
+    多個開關可以同時控制多個支援 toggle 的實體，
+    支援時間／星期限制、Global Condition 以及可選通知
+  domain: automation
+  author: WOOW TECH CO., LTD. - Matt
+
+  input:
+    # ─── 觸發開關 ─────────────────────────
+    trigger_settings:
+      name: 觸發開關 (可複選)
+      icon: mdi:toggle-switch
+      collapsed: true
+      input:
+        switch_entities:
+          name: 開關實體
+          description: 當這些開關狀態變化時觸發
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                domain: switch
+
+    # ─── 目標實體 ─────────────────────────
+    target_settings:
+      name: 目標實體 (可複選)
+      icon: mdi:target
+      collapsed: true
+      input:
+        target_entities:
+          name: 支援 toggle 的實體
+          description: 同時切換這些實體狀態 (light / switch / input_boolean)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                domain:
+                  - light
+                  - switch
+                  - input_boolean
+
+    # ─── 時間／星期 條件 (選填) ────────────
+    condition_time:
+      name: 執行時間 (選填)
+      icon: mdi:clock-time-five-outline
+      collapsed: true
+      input:
+        after_this_time:
+          name: 開始時間
+          default: "00:00:00"
+          selector:
+            time: {}
+        before_this_time:
+          name: 結束時間
+          default: "23:59:59"
+          selector:
+            time: {}
+        condition_weekday:
+          name: 生效星期
+          default:
+            - mon
+            - tue
+            - wed
+            - thu
+            - fri
+            - sat
+            - sun
+          selector:
+            select:
+              multiple: true
+              mode: list
+              options:
+                - { label: 週一, value: mon }
+                - { label: 週二, value: tue }
+                - { label: 週三, value: wed }
+                - { label: 週四, value: thu }
+                - { label: 週五, value: fri }
+                - { label: 週六, value: sat }
+                - { label: 週日, value: sun }
+
+    # ─── Global Condition (選填) ──────────
+    global_conditions_settings:
+      name: Global Conditions (選填)
+      icon: mdi:earth
+      collapsed: true
+      input:
+        global_conditions:
+          name: 額外全域條件
+          default: []
+          selector:
+            condition: {}
+
+    # ─── 通知設定 (選填) ──────────────────
+    notify_settings:
+      name: 通知設定 (選填)
+      icon: mdi:cellphone-message
+      collapsed: true
+      input:
+        send_notify:
+          name: 是否傳送通知
+          default: n
+          selector:
+            select:
+              options:
+                - { label: 是, value: y }
+                - { label: 否, value: n }
+        notify_title:
+          name: 通知標題 (留空自動產生)
+          default: ""
+          selector:
+            text: {}
+        notify_message:
+          name: 通知內容 (留空自動產生，可寫 Jinja)
+          default: ""
+          selector:
+            text: {}
+
+# ─── 變數 ────────────────────────────────
+variables:
+  _triggers:    !input switch_entities
+  _targets:     !input target_entities
+  _send_notify: !input send_notify
+  _title_in:    !input notify_title
+  _msg_in:      !input notify_message
+
+# ─── 觸發 ────────────────────────────────
+trigger:
+  - platform: state
+    entity_id: !input switch_entities
+    id: switch_changed
+
+# ─── 條件 ────────────────────────────────
+condition:
+  - condition: time
+    after: !input after_this_time
+    before: !input before_this_time
+    weekday: !input condition_weekday
+
+  - condition: !input global_conditions
+
+# ─── 動作 ────────────────────────────────
+action:
+  # 1. 先取得觸發開關與執行時間
+  - variables:
+      _trigger:      "{{ trigger.entity_id }}"
+      _trigger_name: "{{ state_attr(_trigger,'friendly_name') or _trigger }}"
+      _when:         "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+
+  # 2. 切換所有目標實體
+  - service: homeassistant.toggle
+    target:
+      entity_id: !input target_entities
+
+  # 3. 可選通知
+  - if: "{{ _send_notify == 'y' }}"
+    then:
+      - variables:
+          _title: >
+            {{ _title_in 
+               | default('開關控制通知 – ' ~ _trigger_name, true) }}
+          _message: >
+            {% if _msg_in %}
+              {{ _msg_in }}
+            {% else %}
+              開關「{{ _trigger_name }}」於 {{ _when }}
+              控制了：
+              {%- for ent in _targets %}
+                「{{ state_attr(ent,'friendly_name') or ent }}」{%- if not loop.last %}、{% endif %}
+              {%- endfor %}
+            {% endif %}
+
+      - service: persistent_notification.create
+        data:
+          title: "{{ _title }}"
+          message: "{{ _message }}"
+
+      - service: notify.notify
+        data:
+          title: "{{ _title }}"
+          message: "{{ _message }}"
+
+mode: single
